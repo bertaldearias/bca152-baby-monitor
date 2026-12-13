@@ -1,6 +1,12 @@
 
 idf_component_register(
-    SRCS "main.c"
-    INCLUDE_DIRS "."
-    REQUIRES esp_driver_i2s
+    SRCS
+        "main.c"
+        "microphone.c"
+
+    INCLUDE_DIRS
+        "."
+
+    REQUIRES
+        esp_driver_i2s
 )
