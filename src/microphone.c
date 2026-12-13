@@ -1,21 +1,20 @@
 
 #include <stdio.h>
 #include <stdint.h>
-#include <limits.h>
 
 #include "microphone.h"
+#include "audio_processing.h"
 
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_check.h"
 
-#include "driver/gpio.h"
 #include "driver/i2s_std.h"
+#include "driver/gpio.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// INMP441 GPIO configuration
 #define MIC_BCLK_GPIO GPIO_NUM_4
 #define MIC_WS_GPIO   GPIO_NUM_5
 #define MIC_DATA_GPIO GPIO_NUM_6
@@ -27,7 +26,7 @@ static const char *TAG = "MICROPHONE";
 
 static i2s_chan_handle_t rx_channel = NULL;
 
-// Initialize I2S microphone
+// Initialize I2S
 static esp_err_t microphone_init(void)
 {
     i2s_chan_config_t channel_config =
@@ -83,44 +82,47 @@ static esp_err_t microphone_init(void)
     return i2s_channel_enable(rx_channel);
 }
 
-// Audio capture task
+// Audio capture and processing task
 static void microphone_task(void *parameter)
 {
-    int32_t samples[AUDIO_SAMPLES];
+    int32_t raw_samples[AUDIO_SAMPLES];
+    int16_t pcm_samples[AUDIO_SAMPLES];
+
     size_t bytes_read = 0;
 
     while (true) {
 
         esp_err_t result = i2s_channel_read(
             rx_channel,
-            samples,
-            sizeof(samples),
+            raw_samples,
+            sizeof(raw_samples),
             &bytes_read,
             pdMS_TO_TICKS(1000)
         );
 
         if (result == ESP_OK && bytes_read > 0) {
 
-            size_t count = bytes_read / sizeof(int32_t);
-            int32_t peak = 0;
+            size_t sample_count =
+                bytes_read / sizeof(int32_t);
 
-            for (size_t i = 0; i < count; i++) {
+            size_t processed_count =
+                audio_processing_convert(
+                    raw_samples,
+                    pcm_samples,
+                    sample_count
+                );
 
-                int32_t sample = samples[i] >> 8;
-
-                int32_t magnitude =
-                    sample < 0 ? -sample : sample;
-
-                if (magnitude > peak) {
-                    peak = magnitude;
-                }
-            }
+            uint16_t peak =
+                audio_processing_get_peak(
+                    pcm_samples,
+                    processed_count
+                );
 
             ESP_LOGI(
                 TAG,
-                "Captured: %u samples | Peak: %ld",
-                (unsigned int)count,
-                (long)peak
+                "Samples: %u | Peak: %u",
+                (unsigned int)processed_count,
+                (unsigned int)peak
             );
 
         } else if (result != ESP_ERR_TIMEOUT) {
@@ -136,7 +138,7 @@ static void microphone_task(void *parameter)
     }
 }
 
-// Public function
+// Public initialization function
 esp_err_t microphone_start(void)
 {
     ESP_LOGI(TAG, "Initializing INMP441...");
